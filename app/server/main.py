@@ -59,6 +59,18 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="履问 · Agentic Resume", lifespan=lifespan, docs_url="/api/docs")
 
 
+def require_owner(request: Request) -> None:
+    """本机直接访问可以进；一旦配置了对外地址（说明已部署到公网），必须带口令。"""
+    host = request.client.host if request.client else ""
+    loopback = host in ("127.0.0.1", "::1", "localhost")
+    if loopback and not config.PUBLIC_BASE_URL:
+        return
+    token = request.headers.get("x-studio-token") or request.query_params.get("token") or ""
+    if config.STUDIO_TOKEN and token == config.STUDIO_TOKEN:
+        return
+    raise HTTPException(403, "主人模式只允许在本机打开，或带上正确的访问口令")
+
+
 # ============================================================ 访客
 class ChatIn(BaseModel):
     session_id: str | None = None
@@ -193,18 +205,6 @@ async def _sse(agent: Agent, body: ChatIn, channel: str) -> EventSourceResponse:
 
 
 # ============================================================ 主人模式
-def require_owner(request: Request) -> None:
-    """本机直接访问可以进；一旦配置了对外地址（说明已部署到公网），必须带口令。"""
-    host = request.client.host if request.client else ""
-    loopback = host in ("127.0.0.1", "::1", "localhost")
-    if loopback and not config.PUBLIC_BASE_URL:
-        return
-    token = request.headers.get("x-studio-token") or request.query_params.get("token") or ""
-    if config.STUDIO_TOKEN and token == config.STUDIO_TOKEN:
-        return
-    raise HTTPException(403, "主人模式只允许在本机打开，或带上正确的访问口令")
-
-
 def _studio_agent(agent_id: str) -> Agent:
     agent = registry.get(agent_id)
     if agent is None:
