@@ -1,0 +1,13 @@
+__pycache__/
+*.pyc
+data/app.sqlite
+data/app.sqlite-*
+data/agents/cand-*/
+shots/_test-resume.docx
+data/build-draft.json
+data/build-draft.json.tmp
+shots/build-test-resume.docx
+
+# 本机专用启动脚本，不进仓库
+run_server_twin.cmd
+scripts/restart_twin.sh

@@ -1,0 +1,26 @@
+# 内部 agent 记忆 / 设计过程产物，不进代码仓库
+.agents/
+.evidence/
+product/
+AGENTS.md
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# 本地运行数据与凭据
+.env
+.env.*
+*.kdbx
+app/data/app.sqlite
+app/data/app.sqlite-*
+app/data/build-draft.json
+app/data/build-draft.json.tmp
+app/data/agents/cand-*/
+app/shots/*.docx
+
+# 系统文件
+.DS_Store
+Thumbs.db
