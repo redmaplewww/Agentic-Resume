@@ -75,7 +75,7 @@ async function bootStudio(id) {
   app.mount();
   if (!list.llm.configured) {
     app.threadInner.prepend(h("div", { class: "owner-note", style: { background: "var(--warn-tint)", color: "var(--warn)" } },
-      icon("sparkles", 15), "AI 服务还没有配置凭据：对话和「AI 整理」不可用，资料编辑不受影响。用 run_server_twin.cmd 启动即可。"));
+      icon("sparkles", 15), "AI 服务还没有配置凭据：对话和「AI 整理」不可用，资料编辑不受影响。设置 LLM_API_KEY 后重启即可。"));
   }
   studio = new Studio({
     agentId,
