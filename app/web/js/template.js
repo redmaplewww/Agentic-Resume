@@ -1,18 +1,50 @@
-// 简历模板：单栏、标准分区、时间倒序、要点量化。
+// 简历模板注册中心：支持后续按 ID 替换/扩展前端模板，默认内置「单栏经典（ATS）」。
 // 结构参照 Jake's Resume（GitHub 上使用最广的单栏 LaTeX 模板）与 Harvard 简历指南，
 // 中文适配：不放假照片、技能进度条、图标和表格，招聘系统（ATS）能按顺序读出文字。
+
+export const DEFAULT_TEMPLATE_ID = "classic";
+const REGISTRY = new Map();
+
+/**
+ * 注册一套前端简历模板。
+ * @param {string} id 唯一标识（如 "classic"）
+ * @param {{ name: string, description?: string, render: (data: object, opts?: { placeholder?: boolean }) => string }} spec
+ */
+export function registerTemplate(id, spec) {
+  const key = String(id || "").trim();
+  if (!key || typeof spec?.render !== "function") {
+    throw new Error("模板注册需要有效的 id 和 render(data, opts) 函数");
+  }
+  REGISTRY.set(key, {
+    id: key,
+    name: spec.name || key,
+    description: spec.description || "",
+    render: spec.render,
+  });
+}
+
+export function getTemplate(id) {
+  return REGISTRY.get(id) || REGISTRY.get(DEFAULT_TEMPLATE_ID);
+}
+
+export function listTemplates() {
+  return [...REGISTRY.values()].map(({ id, name, description }) => ({ id, name, description }));
+}
 
 const ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ESC[c]);
 const clean = (s) => String(s ?? "").trim();
 
+const MD_LINK = /\[([^\]\n]{1,100})\]\((https?:\/\/[^\s)"']+)\)/g;
+const escLinks = (s) => esc(s).replace(MD_LINK, '<a href="$2" target="_blank" rel="noopener" style="color:#2443B0;text-decoration:underline">$1</a>');
+
 function bullet(text, used) {
-  const m = clean(text).match(/^(背景|挑战|目标|方案|职责|做法|结果|成效|收益|影响)[：:]\s*(.*)$/);
-  if (!m) return `<li>${esc(text)}</li>`;
+  const m = clean(text).match(/^(背景|挑战|目标|方案|职责|做法|结果|成效|收益|影响|实证)[：:]\s*(.*)$/);
+  if (!m) return `<li>${escLinks(text)}</li>`;
   // 同一段里重复的标签只标第一次，避免「结果：… / 结果：…」像编辑残留
-  if (used?.has(m[1])) return `<li>${esc(m[2])}</li>`;
+  if (used?.has(m[1])) return `<li>${escLinks(m[2])}</li>`;
   used?.add(m[1]);
-  return `<li><strong class="r-lab">${esc(m[1])}</strong>：${esc(m[2])}</li>`;
+  return `<li><strong class="r-lab">${esc(m[1])}</strong>：${escLinks(m[2])}</li>`;
 }
 
 function period(text) {
@@ -36,7 +68,7 @@ function entry(periodText, title, sub, bullets) {
   </div></div>`;
 }
 
-export function renderResumeHTML(data, { placeholder = false } = {}) {
+function renderClassicHTML(data, { placeholder = false } = {}) {
   const d = data || {};
   const b = d.basic || {};
   const o = d.objective || {};
@@ -99,4 +131,14 @@ export function renderResumeHTML(data, { placeholder = false } = {}) {
   const extraHtml = extras.length ? section("其他", `<ul class="r-bullets">${extras.map((b) => bullet(b, new Set())).join("")}</ul>`) : "";
 
   return `<article class="resume" lang="zh-CN">${head}${aimHtml}${summaryHtml}${expHtml}${projHtml}${skillHtml}${eduHtml}${extraHtml}</article>`;
+}
+
+registerTemplate(DEFAULT_TEMPLATE_ID, {
+  name: "单栏经典 · ATS",
+  description: "参照 Jake's Resume 与 Harvard 简历指南的单栏 ATS 模板，所见即所得。",
+  render: renderClassicHTML,
+});
+
+export function renderResumeHTML(data, { placeholder = false, template = DEFAULT_TEMPLATE_ID } = {}) {
+  return getTemplate(template).render(data, { placeholder });
 }

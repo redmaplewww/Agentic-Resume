@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -14,6 +15,7 @@ import threading
 from contextlib import asynccontextmanager
 from datetime import date, datetime
 from pathlib import Path
+from urllib.parse import quote
 
 from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
@@ -21,7 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
-from . import config, resume, resume_extract
+from . import config, resume, resume_coach, resume_extract
 from .agents import Agent, Registry
 from .db import Database
 from .extract import extract_resume
@@ -30,6 +32,7 @@ from .kb.store import SUPPORTED
 from .kb.tokenizer import ensure_ready
 from .llm import LLM, LLMError
 from .pdf import PDFError, render_pdf
+from .runtime.evidence import kb_evidence_list
 from .runtime.guard import RateLimiter, sanitize_document
 from .runtime.service import ChatService
 
@@ -57,6 +60,14 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="履问 · Agentic Resume", lifespan=lifespan, docs_url="/api/docs")
+
+
+@app.middleware("http")
+async def _no_stale_static(request: Request, call_next):
+    resp = await call_next(request)
+    if request.url.path.startswith("/static/"):
+        resp.headers["Cache-Control"] = "no-cache"
+    return resp
 
 
 def require_owner(request: Request) -> None:
@@ -96,23 +107,47 @@ def health():
     return {"ok": True, "agents": len(registry.list()), "llm": llm.available, "model": llm.model}
 
 
-@app.get("/api/agents/{slug}")
-def public_profile(slug: str):
-    agent = _visitor_agent(slug)
-    if agent.status != "published" or agent.expired:
-        reason = "expired" if agent.expired else agent.status
-        return JSONResponse(status_code=410, content={"code": "unavailable", "reason": reason, "name": agent.name})
-    return agent.public(registry.kb(agent.id).stats())
+@app.get("/api/templates")
+def get_templates():
+    """列出已注册的后端简历模板，供前端模板切换器扩展使用。"""
+    return {"default": resume.DEFAULT_PDF_TEMPLATE, "templates": resume.list_pdf_templates()}
 
 
-def _public_resume_payload(agent: Agent) -> dict:
+_pdf_cache: dict[tuple[str, str], bytes] = {}
+_pdf_lock = threading.Lock()
+
+
+def _agent_resume_info(agent: Agent, redact: bool = True) -> tuple:
     kb = registry.kb(agent.id)
     kb.ensure()
     resume_doc = next(
         (d for d in kb.docs if "简历" in d.title or "resume" in d.filename.lower() or d.filename.startswith("01-")),
         kb.docs[0] if kb.docs else None,
     )
-    content = sanitize_document(resume_doc.text, agent.boundaries) if resume_doc else ""
+    boundaries = agent.boundaries if redact else None
+    raw_text = resume_doc.text if resume_doc else ""
+    structured = resume.parse_markdown(raw_text, agent.card, boundaries)
+    redacted = bool(redact and (agent.boundaries.get("contact") == "private" or agent.boundaries.get("salary") == "deflect"))
+    return resume_doc, raw_text, structured, redacted, kb
+
+
+@app.get("/api/agents/{slug}")
+def public_profile(slug: str):
+    agent = _visitor_agent(slug)
+    if agent.status != "published" or agent.expired:
+        reason = "expired" if agent.expired else agent.status
+        return JSONResponse(status_code=410, content={"code": "unavailable", "reason": reason, "name": agent.name})
+    _, _, structured, _, kb = _agent_resume_info(agent, redact=True)
+    payload = agent.public(kb.stats())
+    payload["resume"] = structured
+    payload["evidence"] = kb_evidence_list(kb)
+    payload["pdf_url"] = f"/api/agents/{agent.slug}/resume.pdf"
+    return payload
+
+
+def _public_resume_payload(agent: Agent, pdf_url: str) -> dict:
+    resume_doc, raw_text, structured, redacted, kb = _agent_resume_info(agent, redact=True)
+    content = sanitize_document(raw_text, agent.boundaries) if resume_doc else ""
     docs = [
         {"title": d.title, "is_resume": resume_doc is not None and d.id == resume_doc.id}
         for d in kb.docs
@@ -121,9 +156,39 @@ def _public_resume_payload(agent: Agent) -> dict:
         "name": agent.name,
         "title": resume_doc.title if resume_doc else f"{agent.name} · 简历",
         "content": content,
+        "resume": structured,
+        "pdf_url": pdf_url,
         "docs": docs,
-        "redacted": agent.boundaries.get("contact") == "private" or agent.boundaries.get("salary") == "deflect",
+        "redacted": redacted,
     }
+
+
+async def _agent_pdf_response(
+    agent: Agent, redact: bool = True, download: bool = False, template: str | None = None
+) -> Response:
+    _, _, structured, redacted, _ = _agent_resume_info(agent, redact=redact)
+    tpl_id = (template or "").strip() or str(agent.config.get("template") or resume.DEFAULT_PDF_TEMPLATE)
+    html = resume.render_pdf_html(structured, redacted=redacted, template=tpl_id)
+    digest = hashlib.sha256(html.encode("utf-8")).hexdigest()[:16]
+    cache_key = (agent.id, digest)
+    with _pdf_lock:
+        pdf_bytes = _pdf_cache.get(cache_key)
+    if pdf_bytes is None:
+        try:
+            pdf_bytes = await asyncio.to_thread(render_pdf, html)
+        except PDFError as exc:
+            raise HTTPException(503, str(exc))
+        with _pdf_lock:
+            if len(_pdf_cache) > 32:
+                _pdf_cache.clear()
+            _pdf_cache[cache_key] = pdf_bytes
+    filename = f"{agent.name}-简历.pdf"
+    disp = "attachment" if download else "inline"
+    headers = {
+        "Content-Disposition": f"{disp}; filename*=UTF-8''{quote(filename)}",
+        "Cache-Control": "no-cache",
+    }
+    return Response(content=pdf_bytes, media_type="application/pdf", headers=headers)
 
 
 @app.get("/api/agents/{slug}/resume")
@@ -132,12 +197,30 @@ def public_resume(slug: str):
     if agent.status != "published" or agent.expired:
         reason = "expired" if agent.expired else agent.status
         return JSONResponse(status_code=410, content={"code": "unavailable", "reason": reason, "name": agent.name})
-    return _public_resume_payload(agent)
+    return _public_resume_payload(agent, f"/api/agents/{agent.slug}/resume.pdf")
+
+
+@app.get("/api/agents/{slug}/resume.pdf")
+async def public_resume_pdf(slug: str, download: int = 0, template: str | None = None):
+    agent = _visitor_agent(slug)
+    if agent.status != "published" or agent.expired:
+        reason = "expired" if agent.expired else agent.status
+        return JSONResponse(status_code=410, content={"code": "unavailable", "reason": reason, "name": agent.name})
+    return await _agent_pdf_response(agent, redact=True, download=bool(download), template=template)
 
 
 @app.get("/api/studio/agents/{agent_id}/resume")
 def studio_resume(agent_id: str, _: None = Depends(require_owner)):
-    return _public_resume_payload(_studio_agent(agent_id))
+    agent = _studio_agent(agent_id)
+    return _public_resume_payload(agent, f"/api/studio/agents/{agent.id}/resume.pdf")
+
+
+@app.get("/api/studio/agents/{agent_id}/resume.pdf")
+async def studio_resume_pdf(
+    agent_id: str, redacted: int = 1, download: int = 0, template: str | None = None, _: None = Depends(require_owner)
+):
+    agent = _studio_agent(agent_id)
+    return await _agent_pdf_response(agent, redact=bool(redacted), download=bool(download), template=template)
 
 
 @app.post("/api/agents/{slug}/chat")
@@ -221,7 +304,7 @@ def _share_url(request: Request, agent: Agent) -> str:
 
 
 def studio_payload(agent: Agent, request: Request) -> dict:
-    kb = registry.kb(agent.id)
+    _, _, structured, _, kb = _agent_resume_info(agent, redact=False)
     sources = []
     if agent.sources_dir.exists():
         for p in sorted(agent.sources_dir.iterdir()):
@@ -230,6 +313,11 @@ def studio_payload(agent: Agent, request: Request) -> dict:
     return {
         "id": agent.id,
         "card": agent.card,
+        "resume": structured,
+        "evidence": kb_evidence_list(kb),
+        "template": str(agent.config.get("template") or resume.DEFAULT_PDF_TEMPLATE),
+        "templates": resume.list_pdf_templates(),
+        "pdf_url": f"/api/studio/agents/{agent.id}/resume.pdf",
         "voice": agent.voice,
         "boundaries": agent.boundaries,
         "suggested_questions": agent.suggested_questions,
@@ -279,6 +367,7 @@ class ConfigIn(BaseModel):
     boundaries: dict | None = None
     suggested_questions: list[str] | None = None
     share: dict | None = None
+    template: str | None = None
 
 
 @app.put("/api/studio/agents/{agent_id}")
@@ -473,6 +562,23 @@ async def build_extract(body: BuildExtractIn, _: None = Depends(require_owner)):
     return {"resume": data, "section": section}
 
 
+class BuildCoachIn(BaseModel):
+    draft: dict
+    mode: str = "new"  # "old"（旧简历逐段诊断）| "new"（新简历填写中主动辅导）
+    section: str = "all"  # "basic" | "work" | "projects" | "skills" | "all"
+    quick: bool = False  # True 仅走零延迟规则诊断，False 调用 AI + resume-optimizer Skill
+
+
+@app.post("/api/build/coach")
+async def build_coach(body: BuildCoachIn, _: None = Depends(require_owner)):
+    mode = "old" if body.mode == "old" else "new"
+    section = body.section if body.section in ("basic", "work", "projects", "skills", "all") else "all"
+    if body.quick:
+        items = resume_coach.quick_lint(body.draft, section if mode == "new" else "all")
+        return {"mode": mode, "section": section, "used_ai": False, "items": items, "note": "实时规则诊断：只提建议，不代写正文。"}
+    return await resume_coach.ai_coach(llm, body.draft, mode=mode, section=section)
+
+
 class BuildPdfIn(BaseModel):
     html: str
 
@@ -515,10 +621,10 @@ NO_CACHE = {"Cache-Control": "no-cache"}
 
 @app.get("/", include_in_schema=False)
 def index_root():
-    """根路径跳到默认候选人（优先已发布的）的对话页。"""
+    """根路径：有已发布候选人时跳到对话页；空库或尚无候选人时自动引导进入 /studio 简历工作台。"""
     agent = registry.default()
-    if agent is None:
-        raise HTTPException(404, "还没有候选人")
+    if agent is None or agent.status != "published":
+        return RedirectResponse("/studio", status_code=302)
     return RedirectResponse(f"/a/{agent.slug}", status_code=302)
 
 

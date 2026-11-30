@@ -14,6 +14,8 @@ export function renderRich(text, { citations = true } = {}) {
   if (!src) return wrap;
 
   let html = escapeHtml(src)
+    .replace(/\[([^\]\n]{1,120})\]\((https?:\/\/[^\s)"'<>]+)\)/g, '<a class="tx-ext-link" href="$2" target="_blank" rel="noopener">$1 ↗</a>')
+    .replace(/(^|[\s(（:：、，。；])(https?:\/\/[^\s)"'<>，。；、）]+)/g, '$1<a class="tx-ext-link" href="$2" target="_blank" rel="noopener">$2 ↗</a>')
     .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
     .replace(/`([^`\n]+)`/g, "<code>$1</code>");
   if (citations === "dot") {

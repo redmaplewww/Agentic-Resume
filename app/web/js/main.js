@@ -41,6 +41,7 @@ async function bootVisitor(slug) {
     chatUrl: `/api/agents/${encodeURIComponent(slug)}/chat`,
     leadUrl: `/api/agents/${encodeURIComponent(slug)}/leads`,
     resumeUrl: `/api/agents/${encodeURIComponent(slug)}/resume`,
+    pdfUrl: profile.pdf_url || `/api/agents/${encodeURIComponent(slug)}/resume.pdf`,
     storeKey: `luwen:thread:${slug}:visitor`,
   });
   app.mount();
@@ -61,15 +62,25 @@ async function bootStudio(id) {
   } catch (err) {
     return notice("资料没有加载出来", err.message);
   }
-  const profileOf = (d) => ({ slug: d.share.slug, voice: d.voice, card: d.card, suggested_questions: d.suggested_questions, kb: d.stats });
+  const profileOf = (d) => ({
+    slug: d.share.slug,
+    voice: d.voice,
+    card: d.card,
+    resume: d.resume,
+    evidence: d.evidence || [],
+    pdf_url: d.pdf_url,
+    suggested_questions: d.suggested_questions,
+    kb: d.stats,
+  });
   let studio = null;
   const app = new ChatApp(root, {
     profile: profileOf(data),
     mode: "studio",
     chatUrl: `/api/studio/agents/${agentId}/chat`,
     resumeUrl: `/api/studio/agents/${agentId}/resume`,
+    pdfUrl: data.pdf_url || `/api/studio/agents/${agentId}/resume.pdf`,
     storeKey: `luwen:thread:${agentId}:studio`,
-    onOpenStudio: () => studio?.open(),
+    onOpenStudio: () => studio?.toggle(),
     onOpenResume: () => { location.href = "/studio"; },
   });
   app.mount();

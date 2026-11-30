@@ -18,6 +18,7 @@ import re
 from .. import config
 from ..agents import Agent
 from ..llm import LLM, LLMError
+from .evidence import doc_evidence_map, extract_evidence
 from .guard import STATUS_LABELS, classify, redact_contact
 from .prompts import TOOLS, build_user_message, system_prompt
 
@@ -30,22 +31,51 @@ TAG_RE = re.compile(r"^\s*\[(answered|gap|boundary|offtopic)\]\s*\n?", re.I)
 class TurnContext:
     """一轮对话里的编号表：[0] 是名片，[1..] 是资料片段；同一片段只占一个编号。"""
 
-    def __init__(self, agent: Agent):
+    def __init__(self, agent: Agent, doc_ev: dict[str, list[dict]] | None = None):
         self.items: dict[int, dict] = {}
         self.index: dict[str, int] = {}
+        self.doc_ev = doc_ev or {}
         self.hide_contact = agent.boundaries["contact"] == "private"
         card = agent.card
         bits = [f"{card[k]}" for k in ("title", "location", "years") if card.get(k)]
         if card.get("summary"):
             bits.append(card["summary"])
-        self.items[0] = {"n": 0, "title": "名片", "section": "", "doc": "", "excerpt": "，".join(bits)}
+        self.items[0] = {
+            "n": 0, "title": "名片", "section": "", "doc": "",
+            "excerpt": "，".join(bits), "evidence": [], "proof_level": "self",
+        }
 
     def add(self, chunk) -> int:
         if chunk.id in self.index:
             return self.index[chunk.id]
         n = len(self.items)
         self.index[chunk.id] = n
-        self.items[n] = {"n": n, "title": chunk.title, "section": chunk.section, "doc": chunk.doc, "excerpt": chunk.text}
+        # 1. 优先取该片段自身包含的外部实证
+        chunk_ev = extract_evidence(chunk.text, chunk.doc, chunk.title)
+        is_resume_doc = "简历" in chunk.title or chunk.doc.startswith("01-")
+        # 2. 若片段属于某项目文档，继承该文档下的佐证材料
+        inherited_ev = [] if (chunk_ev or is_resume_doc) else (self.doc_ev.get(chunk.doc) or [])[:3]
+        # 3. 若片段出自简历/问答但明确提及了有公开实证的项目文档，自动关联该项目的外部实证
+        matched_ev = []
+        if not chunk_ev and not inherited_ev:
+            for doc_id, evs in self.doc_ev.items():
+                if not evs or doc_id.startswith("01-") or "索引" in doc_id:
+                    continue
+                doc_title = (evs[0].get("doc_title") or "").replace("项目：", "").strip()
+                if doc_title and len(doc_title) >= 3 and doc_title in chunk.text:
+                    for e in evs[:2]:
+                        if not any(x["url"] == e["url"] for x in matched_ev):
+                            matched_ev.append(e)
+        ev = chunk_ev or inherited_ev or matched_ev[:3]
+        self.items[n] = {
+            "n": n,
+            "title": chunk.title,
+            "section": chunk.section,
+            "doc": chunk.doc,
+            "excerpt": chunk.text,
+            "evidence": [{"type": e["type"], "type_label": e["type_label"], "label": e["label"], "url": e["url"]} for e in ev[:4]],
+            "proof_level": "verified" if ev else "self",
+        }
         return n
 
     def render(self, nums: list[int]) -> str:
@@ -56,7 +86,11 @@ class TurnContext:
             text = it["excerpt"]
             if self.hide_contact:
                 text = redact_contact(text)
-            out.append(f"{head}\n{text}")
+            extra_links = ""
+            if it.get("evidence") and not extract_evidence(text):
+                links = "、".join(f"[{e['label']}]({e['url']})" for e in it["evidence"][:2])
+                extra_links = f"\n（相关公开链接：{links}）"
+            out.append(f"{head}\n{text}{extra_links}")
         return "\n\n".join(out)
 
 
@@ -68,7 +102,7 @@ class ChatService:
         self.llm.require()
         kb = self.registry.kb(agent.id)
         kb.ensure()
-        ctx = TurnContext(agent)
+        ctx = TurnContext(agent, doc_evidence_map(kb))
         initial = [ctx.add(h.chunk) for h in kb.search(question, k=config.PRE_RETRIEVE_K)]
 
         messages: list[dict] = [{"role": "system", "content": system_prompt(agent, kb)}]

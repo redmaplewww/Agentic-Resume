@@ -115,7 +115,7 @@ class Agent:
 
     # ---------- 写 ----------
     def update(self, patch: dict) -> None:
-        for key in ("card", "voice", "boundaries", "suggested_questions", "share"):
+        for key in ("card", "voice", "boundaries", "suggested_questions", "share", "template"):
             if key in patch:
                 self.config[key] = patch[key]
         self.config.setdefault("id", self.id)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .evidence import kb_evidence_list
 from .guard import redact_contact
 
 TOOLS = [
@@ -70,6 +71,13 @@ def _outline_text(kb) -> str:
     return "\n".join(lines) if lines else "（知识库还没有资料，只能依据名片回答）"
 
 
+def _evidence_text(kb) -> str:
+    evs = kb_evidence_list(kb)
+    if not evs:
+        return "（当前资料中暂无外部公开链接，仅有候选人自述）"
+    return "\n".join(f"- [{e['type_label']}] {e['label']}：{e['url']}（出自：{e['doc_title']}）" for e in evs[:12])
+
+
 def system_prompt(agent, kb) -> str:
     card = agent.card
     name = card.get("name") or agent.id
@@ -90,16 +98,21 @@ def system_prompt(agent, kb) -> str:
 
 ## 说话方式
 - {voice}。直接、具体、不客套，像本人在当面回答；称呼对方用「你」。
-- 先给结论再给细节；资料里有数字就用数字。一般 80–300 字，对方要求展开时再写长。
-- 用自然段；最多用一组短列表；不要用 Markdown 标题。
+- 先给结论再给细节；资料里有数字就用数字。简单事实类问题 100–200 字即可；**聊到项目经历、技术方案、难点排障、团队协作或岗位匹配时，要充分展开（约 350–650 字）**——先调用 `read_document` 读完整项目文档，讲清楚背景与痛点、你的具体角色和关键取舍（为什么这样选型）、核心架构与遇到的真实难点及解法、最终量化结果与复盘，让面试官能直接评估工程深度，不要只给几句提纲。
+- 用自然段，可配合一到两组要点列表让结构清晰；不要用 Markdown 标题。
 
 ## 你能依据的内容
 1. 名片（编号 [0]）：
 {_card_text(card)}
 2. 资料目录（找细节用 read_document 读整份文档，找关键词用 search_knowledge）：
 {_outline_text(kb)}
+3. 可核验的外部实证（GitHub 源码 / PR / 在线实例 / 公开演讲 / 压测报告）：
+{_evidence_text(kb)}
 
 ## 依据规则
+- 简历和项目资料里的自述、以及外部公开链接都可以正常作为依据。回答以讲清问题本身为第一优先：像真人面试一样自然讲清背景、做法和结果。
+- 聊到具体项目时，如果资料里刚好有对应的 GitHub 源码、关键 PR、在线实例或演讲链接，可以在合适的地方**顺带附 1–2 个最相关的链接**（Markdown 格式 `[名称](URL)`），让对方能直接看代码或体验；不需要把所有链接一次全堆出来（其余链接页边会自动展示）。
+- **严禁出现元话术**：不要在回答里说「不只是简历自述」「有外部可查的东西」「以下为可核验实证」「仅本人自述」这类生硬表述；如果某项经历没有公开链接，就正常讲经历本身，只有对方主动追问有没有开源代码时再如实说明，绝对不要编造链接。
 - 用到资料里的信息，就在那句话后面标编号，例如「日请求 800 万[3]」。编号只能用本次对话里出现过的 [n]。
 - 资料里没有写的，不要推测，不要用常识补全，也不要替{name}做任何承诺（入职、薪资、接受 offer 等）。
 - 已有片段不够时，先调用 search_knowledge 换 2–3 个关键词再查；问某个项目或某段经历的细节时，调用 read_document 读完整文档。{extra}

@@ -4,7 +4,7 @@
 
 import { api } from "./api.js";
 import { h, clear, icon, toast } from "./dom.js";
-import { renderResumeHTML } from "./template.js";
+import { renderResumeHTML, getTemplate, listTemplates, DEFAULT_TEMPLATE_ID } from "./template.js?v=2";
 
 const CHAPTERS = [
   { id: "basic", short: "基本", label: "基本信息", hint: "姓名、岗位、联系方式" },
@@ -155,6 +155,10 @@ class Builder {
     this.cssText = "";
     this.saving = false;
     this.queued = false;
+    this.templateId = draft.template || DEFAULT_TEMPLATE_ID;
+    this.coachState = { loading: false, mode: "new", section: "basic", usedAi: false, items: [], note: "" };
+    this.coachTimer = null;
+    this.coachEl = null;
   }
 
   async mount() {
@@ -196,11 +200,11 @@ class Builder {
           h("a", { class: "bw-mark", href: "/studio", title: "简历工作台", "aria-label": "简历工作台" }, "履"),
           h("div", null, h("h1", null, "简历工作台"), h("p", null, "一步一步做成一份能投的简历"))),
         h("div", { class: "bw-modes", role: "tablist", "aria-label": "主人端视图" },
-          h("span", { class: "bw-mode is-active", role: "tab", "aria-selected": "true" }, "简历"),
+          h("span", { class: "bw-mode is-active", role: "tab", "aria-selected": "true" }, "简历工作台"),
           h("a", {
-            class: "bw-mode", role: "tab", href: "#", title: "打开对话页（主人模式）",
+            class: "bw-mode", role: "tab", href: "#", title: "打开对话页与配置后台",
             onclick: (e) => { e.preventDefault(); this.openChat(); },
-          }, "对话页")),
+          }, "对话页 · 配置后台")),
         h("div", { class: "bw-actions" },
           this.saveLabel,
           h("button", { class: "btn btn-ghost bw-print-top", title: "打印", onclick: () => this.print() }, icon("printer", 16), h("span", { class: "bw-long" }, "打印")),
@@ -211,14 +215,30 @@ class Builder {
         h("section", { class: "bw-preview", "aria-label": "简历预览" },
           h("div", { class: "bw-preview-bar" },
             h("div", { class: "bw-preview-tags" },
-              h("span", { class: "bw-template" }, icon("file", 15), "模板 · 单栏经典"),
+              (() => {
+                const tpls = listTemplates();
+                const cur = getTemplate(this.templateId);
+                return h("label", { class: "bw-template", title: "简历模板（支持前后端按 ID 扩展替换）" },
+                  icon("file", 15),
+                  h("span", null, "模板"),
+                  h("select", {
+                    class: "field",
+                    style: { width: "auto", padding: "3px 8px", fontSize: "12px", minHeight: "28px" },
+                    "aria-label": "选择简历模板",
+                    onchange: (e) => {
+                      this.templateId = e.target.value;
+                      this.draft.template = this.templateId;
+                      this.touch();
+                    },
+                  }, tpls.map((t) => h("option", { value: t.id, selected: t.id === cur.id }, `${t.name} (${t.id})`))));
+              })(),
               this.samplePill),
             this.zoomLabel),
           this.previewBody,
           this.overflowEl,
           h("div", { class: "bw-note" },
-            h("strong", null, "模板依据　"),
-            "Jake's Resume（GitHub 上使用最广的单栏 LaTeX 模板）+ Harvard 简历指南：单栏、时间倒序、动词开头、成果量化、一页纸；不放照片、技能进度条和图标，招聘系统（ATS）能按顺序读出文字。预览与导出的 PDF 是同一份排版。"))));
+            h("strong", null, "模板与扩展接口　"),
+            "当前使用单栏经典 ATS 模板（Jake's Resume + Harvard 指南）。上方模板下拉框已接通前后端可替换接口（前端 template.js 的 registerTemplate / 后端 resume.py 的 register_pdf_template），后续注册新模板会自动出现在列表中，切换后实时预览、导出 PDF 与发布页 PDF 同步生效。"))));
   }
 
   go(chapter, { remember = true } = {}) {
@@ -230,12 +250,105 @@ class Builder {
   renderSide({ keepScroll = false } = {}) {
     const y = this.panel.scrollTop;
     this.checksEl = null;
+    this.coachEl = null;
     this.rail.hidden = this.chapter === 0;
     if (this.chapter > 0) this.renderRail();
     clear(this.panel);
     const node = this.chapter === 0 ? this.welcome() : this[`chapter_${CHAPTERS[this.chapter - 1].id}`]();
     this.panel.append(node);
+    if (this.chapter > 0) {
+      this.coachEl = h("section", { class: "bw-coach", "aria-label": "简历优化教练" });
+      node.append(this.coachEl);
+      this.renderCoach();
+      this.coachSoon(200);
+    }
     this.panel.scrollTop = keepScroll ? y : 0;
+  }
+
+  currentCoachSection() {
+    const id = CHAPTERS[this.chapter - 1]?.id || "all";
+    return id === "review" ? "all" : id;
+  }
+
+  coachSoon(delay = 650) {
+    clearTimeout(this.coachTimer);
+    if (this.chapter === 0 || !hasContent(this.draft)) return;
+    this.coachTimer = setTimeout(() => this.runCoach({ mode: this.chapter === 5 ? "old" : "new", quick: true }), delay);
+  }
+
+  async runCoach({ mode = "new", quick = false } = {}) {
+    if (!this.coachEl) return;
+    const section = mode === "old" ? "all" : this.currentCoachSection();
+    if (!hasContent(this.draft)) {
+      this.coachState = { loading: false, mode, section, usedAi: false, items: [], note: "先填写或导入一点内容，教练会自动给出优化建议。" };
+      this.renderCoach();
+      return;
+    }
+    if (!quick) {
+      this.coachState = { ...this.coachState, loading: true, mode, section };
+      this.renderCoach();
+    }
+    try {
+      const r = await api.post("/api/build/coach", { draft: this.draft, mode, section, quick });
+      this.coachState = {
+        loading: false,
+        mode: r.mode || mode,
+        section: r.section || section,
+        usedAi: Boolean(r.used_ai),
+        items: r.items || [],
+        note: r.note || "",
+      };
+    } catch (err) {
+      if (!quick) toast(err.message || "诊断失败");
+      this.coachState = { ...this.coachState, loading: false };
+    }
+    this.renderCoach();
+  }
+
+  renderCoach() {
+    if (!this.coachEl) return;
+    const st = this.coachState;
+    const isReview = this.chapter === 5;
+    const secToCh = { basic: 1, work: 2, projects: 3, skills: 4 };
+    const priLabel = { high: "高优先", medium: "建议改", low: "可打磨" };
+    clear(this.coachEl);
+    this.coachEl.append(
+      h("div", { class: "bw-coach-head" },
+        h("div", null,
+          h("strong", null, "简历优化教练"),
+          h("span", { class: "bw-coach-sub" }, "resume-optimizer Skill · 只提诊断、追问与修改方向，不代写正文")),
+        h("div", { class: "bw-coach-btns" },
+          !isReview
+            ? h("button", {
+                class: "btn btn-ghost btn-sm", type: "button", disabled: st.loading,
+                onclick: () => this.runCoach({ mode: "new", quick: false }),
+              }, st.loading && st.mode === "new" ? icon("loader", 14, "spin") : icon("sparkles", 14), "深度诊断本段")
+            : null,
+          h("button", {
+            class: isReview ? "btn btn-primary btn-sm" : "btn btn-ghost btn-sm",
+            type: "button", disabled: st.loading,
+            onclick: () => this.runCoach({ mode: "old", quick: false }),
+          }, st.loading && st.mode === "old" ? icon("loader", 14, "spin") : icon("file", 14), "旧简历逐段诊断"))),
+      st.loading
+        ? h("p", { class: "bw-coach-empty" }, "正在按 10+1 维度逐段审查（只提建议，不代写）…")
+        : st.items.length
+          ? h("div", { class: "bw-coach-list" }, st.items.map((it) =>
+              h("article", { class: `bw-coach-item is-${it.priority || "medium"}` },
+                h("div", { class: "bw-coach-meta" },
+                  h("span", { class: `bw-coach-pri is-${it.priority || "medium"}` }, priLabel[it.priority] || "建议改"),
+                  h("span", { class: "bw-coach-kind" }, it.kind || "建议"),
+                  h("strong", { class: "bw-coach-target" }, it.target || ""),
+                  st.mode === "old" && secToCh[it.section] && secToCh[it.section] !== this.chapter
+                    ? h("button", { class: "bw-coach-jump", type: "button", onclick: () => this.go(secToCh[it.section]) }, "去修改 →")
+                    : null),
+                h("p", { class: "bw-coach-line" }, h("b", null, "诊断："), it.issue),
+                it.question ? h("p", { class: "bw-coach-line" }, h("b", null, "追问："), it.question) : null,
+                h("p", { class: "bw-coach-line bw-coach-dir" }, h("b", null, "方向："), it.suggestion))))
+          : h("p", { class: "bw-coach-empty" }, hasContent(this.draft)
+              ? "当前章节未发现明显规则问题；可点右上角「深度诊断」做更细的工程深度与可信度审查。"
+              : "开始填写后，这里会实时给出优化方向（不代写正文）。"),
+      st.note ? h("p", { class: "bw-coach-note" }, st.note) : null,
+    );
   }
 
   renderRail() {
@@ -277,8 +390,8 @@ class Builder {
       h("h2", { class: "bw-h2" }, "先看看这份简历模板"),
       h("p", { class: "bw-lead" }, "右边是最终会导出的 A4 单页，现在填的是示例内容。你可以把旧简历交给它一次填好，也可以从名字开始，一段一段填。"),
       h("div", { class: "bw-choice" },
-        this.choiceCard("upload", "上传旧简历，自动填好", "PDF / DOCX / MD / TXT；识别后逐段检查", true),
-        this.choiceCard("edit", "从头填写", "大约 5 分钟，一次填一段", false)),
+        this.choiceCard("upload", "上传旧简历，逐段诊断优化", "PDF / DOCX / MD / TXT；识别后由优化教练逐段提建议（不代写）", true),
+        this.choiceCard("edit", "从头填写，实时辅导", "按 5 步填写，每一步底部实时给出优化建议（不代写）", false)),
       this.importOpen ? this.importPanel() : null,
       h("details", { class: "bw-why" },
         h("summary", null, "为什么用这个模板？"),
@@ -849,7 +962,7 @@ class Builder {
   // ------------------------------------------------------------ 预览 / 保存
   renderPreview() {
     const has = hasContent(this.draft);
-    this.sheet.innerHTML = renderResumeHTML(has ? this.draft : SAMPLE_RESUME, { placeholder: true });
+    this.sheet.innerHTML = renderResumeHTML(has ? this.draft : SAMPLE_RESUME, { placeholder: true, template: this.templateId });
     if (this.samplePill) this.samplePill.hidden = has;
     this.fitSummary();
     this.fit();
@@ -901,6 +1014,7 @@ class Builder {
     this.renderPreview();
     this.renderChecks();
     this.saveSoon();
+    this.coachSoon();
   }
 
   saveSoon() {

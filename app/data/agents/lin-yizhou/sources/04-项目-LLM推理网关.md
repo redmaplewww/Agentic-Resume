@@ -29,3 +29,10 @@
 - 接入 11 个业务，日均调用 200 万次。
 - 推理成本降低 35%，主要是缓存和降级带来的。
 - P95 首字延迟 1.2 秒，比业务方直连没有明显增加。
+
+## 佐证材料（源码与在线实例）
+
+- [GitHub 源码：llm-gateway-lite](https://github.com/linyizhou-demo/llm-gateway-lite) — Go 实现的 OpenAI 兼容多供应商路由、配额与降级网关（脱敏开源版）。
+- [GitHub PR #42：流式 Token 计量与语义缓存](https://github.com/linyizhou-demo/llm-gateway-lite/pull/42) — 按 SSE chunk 累加计量、误差控制在 2% 以内的核心提交。
+- [在线实例：LLM 网关沙盒与监控面板](https://demo.linyizhou.dev/llm-gateway) — 可直接测试多模型路由、配额降级与 Prometheus 指标面板。
+- [压测报告：网关附加延迟 <20ms 基准测试](https://github.com/linyizhou-demo/llm-gateway-lite/blob/main/bench/latency-report.md) — k6 并发压测脚本与延迟分布报告。

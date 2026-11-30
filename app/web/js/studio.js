@@ -32,6 +32,8 @@ export class Studio {
     this.data = data;
     this.card = clone(data.card || {});
     this.voice = data.voice;
+    this.template = data.template || "classic";
+    this.templates = data.templates || [{ id: "classic", name: "单栏经典 · ATS", description: "" }];
     this.boundaries = { ...data.boundaries };
     this.questions = [...(data.suggested_questions || [])];
     this.share = {
@@ -94,6 +96,11 @@ export class Studio {
 
   close() {
     document.body.classList.remove("studio-open");
+  }
+
+  toggle() {
+    if (document.body.classList.contains("studio-open")) this.close();
+    else this.open();
   }
 
   switchTab(key) {
@@ -176,7 +183,7 @@ export class Studio {
         this.ai && !this.ai.loading ? this.aiResult() : null,
       ),
       this.sec("简历与资料", `${this.data.stats.docs} 份资料 · ${this.data.stats.chunks} 个可引用片段`,
-        h("p", { class: "sec-sub" }, "HR 的回答只从这里出。建议第一份放完整简历，其余每份写一个项目或一类问答，用 ## 标题分区。"),
+        h("p", { class: "sec-sub" }, "HR 的回答只从这里出。实证优先：如有 GitHub 源码、PR、在线项目实例（Demo）、压测报告或公开演讲链接，请尽可能用 [名称](https://...) 写入资料中，AI 回答与页边证据会自动优先引用并提供可核验链接。"),
         h("a", { class: "studio-build-link", href: "/studio" },
           icon("sparkles", 15),
           h("span", null, h("strong", null, "在简历工作台里编辑"), "逐段引导、实时预览 A4、导出 PDF，也能直接生成对话页"),
@@ -339,6 +346,14 @@ export class Studio {
         this.switchRow("salary", "期望薪资", "资料里写了也不回答", b.salary !== "deflect"),
         this.switchRow("contact", "联系方式", "关掉后电话、邮箱、微信会被打码", b.contact === "public"),
         this.switchRow("availability", "到岗时间", "关掉后转到私下沟通", b.availability !== "deflect")),
+      this.sec("简历 PDF 模板", "决定对外发布页点击「完整简历 PDF」时的排版样式",
+        h("label", { class: "label" }, "当前模板"),
+        h("select", {
+          class: "field",
+          "aria-label": "选择简历 PDF 模板",
+          onchange: (e) => { this.template = e.target.value; this.mark(); },
+        }, this.templates.map((t) => h("option", { value: t.id, selected: t.id === this.template }, `${t.name} (${t.id})`))),
+        h("p", { class: "sec-sub", style: { marginTop: "6px" } }, "已预留可替换模板接口（GET /api/templates）。后续在后端注册新模板后会自动出现在此列表，保存后发布页 PDF 立即切换。")),
       this.sec("分享链接", null,
         h("p", { class: "sec-sub" }, `${statusText[0]}：${statusText[1]}`),
         h("label", { class: "label" }, "链接"),
@@ -463,7 +478,7 @@ export class Studio {
     try {
       let payload = await api.put(this.url(), {
         card: this.card, voice: this.voice, boundaries: this.boundaries,
-        suggested_questions: this.questions, share: this.share,
+        suggested_questions: this.questions, share: this.share, template: this.template,
       });
       if (this.sourcesDirty) payload = await api.put(this.url("/sources"), { sources: this.sources });
       const wasPublished = this.data.share.status;
