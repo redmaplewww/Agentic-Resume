@@ -1,6 +1,7 @@
 // 主人模式抽屉：维护知识库资料、回答边界、分享链接，查看 HR 问了什么。
 import { h, clear, icon, toast, copyText, fmtTime } from "./dom.js";
 import { api } from "./api.js";
+import { applyPageTheme } from "./chat.js";
 
 const TABS = [["profile", "资料"], ["share", "回答与分享"], ["activity", "动态"]];
 const STATUS_LABEL = { answered: "已回答", gap: "资料里没有", boundary: "不在这里公开", offtopic: "超出范围", ungrounded: "没有依据" };
@@ -34,6 +35,13 @@ export class Studio {
     this.voice = data.voice;
     this.template = data.template || "classic";
     this.templates = data.templates || [{ id: "classic", name: "单栏经典 · ATS", description: "" }];
+    this.theme = data.theme || "transcript";
+    this.themes = data.themes || [
+      { id: "transcript", name: "访谈笔录 · 纸墨直角（默认）" },
+      { id: "paper", name: "纸墨松影 · 暖宣松绿" },
+      { id: "tech", name: "精密科技 · 深曜石工程橙" },
+      { id: "lumen", name: "夜航 · 深蓝青绿" },
+    ];
     this.boundaries = { ...data.boundaries };
     this.questions = [...(data.suggested_questions || [])];
     this.share = {
@@ -346,6 +354,18 @@ export class Studio {
         this.switchRow("salary", "期望薪资", "资料里写了也不回答", b.salary !== "deflect"),
         this.switchRow("contact", "联系方式", "关掉后电话、邮箱、微信会被打码", b.contact === "public"),
         this.switchRow("availability", "到岗时间", "关掉后转到私下沟通", b.availability !== "deflect")),
+      this.sec("发布页视觉主题", "切换对外发布页的前端视觉模板（选择即实时预览，保存后生效）",
+        h("label", { class: "label" }, "当前主题"),
+        h("select", {
+          class: "field",
+          "aria-label": "选择发布页视觉主题",
+          onchange: (e) => {
+            this.theme = e.target.value;
+            applyPageTheme(this.theme);
+            this.mark();
+          },
+        }, this.themes.map((t) => h("option", { value: t.id, selected: t.id === this.theme }, t.name))),
+        h("p", { class: "sec-sub", style: { marginTop: "6px" } }, "内置访谈笔录、纸墨松影、精密科技与夜航 4 套主题模板（位于 web/themes/）。")),
       this.sec("简历 PDF 模板", "决定对外发布页点击「完整简历 PDF」时的排版样式",
         h("label", { class: "label" }, "当前模板"),
         h("select", {
@@ -478,7 +498,7 @@ export class Studio {
     try {
       let payload = await api.put(this.url(), {
         card: this.card, voice: this.voice, boundaries: this.boundaries,
-        suggested_questions: this.questions, share: this.share, template: this.template,
+        suggested_questions: this.questions, share: this.share, template: this.template, theme: this.theme,
       });
       if (this.sourcesDirty) payload = await api.put(this.url("/sources"), { sources: this.sources });
       const wasPublished = this.data.share.status;

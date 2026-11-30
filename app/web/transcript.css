@@ -24,6 +24,45 @@
   font-family: var(--sans);
   -webkit-font-smoothing: antialiased;
 }
+/* 皮肤主题变量覆写（访谈笔录默认 / 纸墨松影 / 精密科技 / 夜航） */
+.tx-page[data-theme="paper"] {
+  --bg: #F7F4EC;
+  --ink: #1C231F;
+  --ink-2: #4A544E;
+  --ink-3: #6C7670;
+  --ln: #969E98;
+  --rule: #E2DDD0;
+  --rule-2: #CFC9BA;
+  --blue: #185748;
+  --blue-wash: rgba(24, 87, 72, .10);
+}
+.tx-page[data-theme="tech"] {
+  --bg: #0D1014;
+  --ink: #ECEFF4;
+  --ink-2: #B8C0CC;
+  --ink-3: #8892A0;
+  --ln: #5D6674;
+  --rule: #212731;
+  --rule-2: #323A47;
+  --blue: #FF5C1A;
+  --blue-wash: rgba(255, 92, 26, .16);
+}
+.tx-page[data-theme="lumen"] {
+  --bg: #0B101B;
+  --ink: #E8EEF8;
+  --ink-2: #B2C0D8;
+  --ink-3: #7E8FA8;
+  --ln: #54637C;
+  --rule: #1A2438;
+  --rule-2: #2A3854;
+  --blue: #22C55E;
+  --blue-wash: rgba(34, 197, 94, .16);
+}
+.tx-page[data-theme="tech"] .tx-primary:hover:not(:disabled) { background: #E04A0D !important; }
+.tx-page[data-theme="lumen"] .tx-primary:hover:not(:disabled) { background: #16A34A !important; }
+.tx-page[data-theme="paper"] .tx-primary:hover:not(:disabled) { background: #124438 !important; }
+.tx-page[data-theme="tech"] .tx-input-area,
+.tx-page[data-theme="lumen"] .tx-input-area { background: rgba(255, 255, 255, .05); }
 .tx-page ::selection { background: rgba(36, 67, 176, .18); color: var(--ink); }
 .tx-page :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; border-radius: 0; }
 .tx-page ::-webkit-scrollbar { width: 8px; height: 8px; }

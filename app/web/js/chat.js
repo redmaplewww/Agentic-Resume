@@ -54,6 +54,25 @@ function today() {
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
 }
 
+export function applyPageTheme(theme) {
+  const id = ["transcript", "paper", "tech", "lumen"].includes(theme) ? theme : "transcript";
+  document.documentElement.dataset.theme = id;
+  document.body.dataset.theme = id;
+  let link = document.getElementById("luwen-theme-css");
+  if (id === "tech" || id === "lumen") {
+    if (!link) {
+      link = document.createElement("link");
+      link.id = "luwen-theme-css";
+      link.rel = "stylesheet";
+      document.head.append(link);
+    }
+    const href = `/static/themes/${id}.css`;
+    if (!link.href.endsWith(href)) link.href = href;
+  } else if (link) {
+    link.remove();
+  }
+}
+
 export class ChatApp {
   /**
    * opts: profile, mode("visitor"|"studio"), chatUrl, leadUrl, resumeUrl, storeKey,
@@ -87,6 +106,7 @@ export class ChatApp {
     this.resume = this.profile.resume || {};
     this.evidence = this.profile.evidence || [];
     this.name = this.card.name || this.resume.basic?.name || "候选人";
+    applyPageTheme(this.profile.theme || "transcript");
     this._resumeCache = null;
     document.title = `${this.name} · 访谈笔录 · 履问`;
     if (this.el) {

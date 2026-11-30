@@ -131,6 +131,15 @@ def _agent_resume_info(agent: Agent, redact: bool = True) -> tuple:
     return resume_doc, raw_text, structured, redacted, kb
 
 
+PAGE_THEMES = [
+    {"id": "transcript", "name": "访谈笔录 · 纸墨直角（默认）"},
+    {"id": "paper", "name": "纸墨松影 · 暖宣松绿"},
+    {"id": "tech", "name": "精密科技 · 深曜石工程橙"},
+    {"id": "lumen", "name": "夜航 · 深蓝青绿"},
+]
+VALID_THEMES = {t["id"] for t in PAGE_THEMES}
+
+
 @app.get("/api/agents/{slug}")
 def public_profile(slug: str):
     agent = _visitor_agent(slug)
@@ -141,6 +150,7 @@ def public_profile(slug: str):
     payload = agent.public(kb.stats())
     payload["resume"] = structured
     payload["evidence"] = kb_evidence_list(kb)
+    payload["theme"] = str(agent.config.get("theme") or "transcript")
     payload["pdf_url"] = f"/api/agents/{agent.slug}/resume.pdf"
     return payload
 
@@ -317,6 +327,8 @@ def studio_payload(agent: Agent, request: Request) -> dict:
         "evidence": kb_evidence_list(kb),
         "template": str(agent.config.get("template") or resume.DEFAULT_PDF_TEMPLATE),
         "templates": resume.list_pdf_templates(),
+        "theme": str(agent.config.get("theme") or "transcript"),
+        "themes": PAGE_THEMES,
         "pdf_url": f"/api/studio/agents/{agent.id}/resume.pdf",
         "voice": agent.voice,
         "boundaries": agent.boundaries,
@@ -368,6 +380,7 @@ class ConfigIn(BaseModel):
     suggested_questions: list[str] | None = None
     share: dict | None = None
     template: str | None = None
+    theme: str | None = None
 
 
 @app.put("/api/studio/agents/{agent_id}")

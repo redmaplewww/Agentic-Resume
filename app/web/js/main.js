@@ -68,6 +68,7 @@ async function bootStudio(id) {
     card: d.card,
     resume: d.resume,
     evidence: d.evidence || [],
+    theme: d.theme || "transcript",
     pdf_url: d.pdf_url,
     suggested_questions: d.suggested_questions,
     kb: d.stats,
